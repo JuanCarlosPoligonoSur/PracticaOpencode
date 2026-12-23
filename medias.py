@@ -1,5 +1,6 @@
 """Lee notas.csv y muestra las medias por alumno, por módulo y del curso."""
 
+import argparse
 import csv
 import sys
 from pathlib import Path
@@ -105,29 +106,61 @@ def media_curso(alumnos, modulos):
     return total / n_notas
 
 
-def mostrar_resultado(alumnos, modulos, avisos):
+def alumnos_con_nota_baja(alumnos, umbral):
+    """Devuelve los alumnos que tienen alguna nota por debajo de umbral."""
+    return [
+        (nombre, notas)
+        for nombre, notas in alumnos
+        if any(nota < umbral for nota in notas.values())
+    ]
+
+
+def mostrar_resultado(alumnos, modulos, avisos, umbral=None):
     for aviso in avisos:
         print(aviso)
     if avisos:
         print()
 
     if not alumnos:
-        print("No hay alumnos con notas válidas para calcular medias.")
+        if umbral is not None:
+            print(
+                f"No hay alumnos con alguna nota por debajo de "
+                f"{formatear_numero(umbral)}."
+            )
+        else:
+            print("No hay alumnos con notas válidas para calcular medias.")
         return
 
     medias_alumnos = [
-        (media_alumno(notas), nombre) for nombre, notas in alumnos
+        (media_alumno(notas), nombre, notas) for nombre, notas in alumnos
     ]
     # Mayor media primero; en empate, orden alfabético por nombre.
     medias_alumnos.sort(key=lambda item: (-item[0], item[1].lower()))
 
-    ancho = max(len("Media por alumno"), max(len(nombre) for _, nombre in medias_alumnos))
+    ancho = max(
+        len("Media por alumno"),
+        max(len(nombre) for _, nombre, _ in medias_alumnos),
+    )
     ancho = max(ancho, 25)
 
-    print("Media por alumno (ordenada de mayor a menor)")
+    if umbral is None:
+        print("Media por alumno (ordenada de mayor a menor)")
+    else:
+        print(
+            "Alumnos con alguna nota por debajo de "
+            f"{formatear_numero(umbral)} (ordenados de mayor a menor media)"
+        )
     print("-" * ancho)
-    for media, nombre in medias_alumnos:
-        print(f"{nombre:<{ancho}} {formatear_numero(media):>6}")
+    for media, nombre, notas in medias_alumnos:
+        linea = f"{nombre:<{ancho}} {formatear_numero(media):>6}"
+        if umbral is not None:
+            bajas = [
+                f"{modulo}: {formatear_numero(nota)}"
+                for modulo, nota in notas.items()
+                if nota < umbral
+            ]
+            linea += f"  ({'; '.join(bajas)})"
+        print(linea)
 
     print()
     print("Media por módulo")
@@ -136,10 +169,37 @@ def mostrar_resultado(alumnos, modulos, avisos):
         print(f"{modulo:<{ancho}} {formatear_numero(media):>6}")
 
     print()
-    print(f"{'Media del curso':<{ancho}} {formatear_numero(media_curso(alumnos, modulos)):>6}")
+    if umbral is None:
+        etiqueta = "Media del curso"
+    else:
+        etiqueta = "Media de los alumnos mostrados"
+    print(f"{etiqueta:<{ancho}} {formatear_numero(media_curso(alumnos, modulos)):>6}")
+
+
+def analizar_argumentos():
+    parser = argparse.ArgumentParser(
+        description="Calcula las medias a partir de notas.csv."
+    )
+    parser.add_argument(
+        "--suspensos",
+        action="store_true",
+        help=(
+            "muestra solo los alumnos con alguna nota por debajo del umbral "
+            "(por defecto 5)"
+        ),
+    )
+    parser.add_argument(
+        "--umbral",
+        type=float,
+        default=5.0,
+        metavar="NOTA",
+        help="nota límite para --suspensos (por defecto: 5)",
+    )
+    return parser.parse_args()
 
 
 def main():
+    args = analizar_argumentos()
     try:
         alumnos, modulos, avisos = cargar_datos(ARCHIVO_NOTAS)
     except FileNotFoundError:
@@ -149,7 +209,14 @@ def main():
         print(f"Error al leer {ARCHIVO_NOTAS.name}: {error}")
         return 1
 
-    mostrar_resultado(alumnos, modulos, avisos)
+    umbral = args.umbral if args.suspensos else None
+    if umbral is not None:
+        if not 0 <= umbral <= 10:
+            print("Error: --umbral debe estar entre 0 y 10.")
+            return 1
+        alumnos = alumnos_con_nota_baja(alumnos, umbral)
+
+    mostrar_resultado(alumnos, modulos, avisos, umbral)
     return 0
 
 
